@@ -1,0 +1,49 @@
+name: experiment-orchestrator
+on:
+  workflow_dispatch:
+    inputs:
+      rounds_per_batch:
+        description: 'რაუნდები ერთ ნაწილში (ერთ რაუნდში V0, V1, V2, V4 თითო გაშვება)'
+        default: '6'
+      batches:
+        description: 'ნაწილები, მაგ. [1,2,3,4,5] = 5×6 = 30 რაუნდი; სატესტოდ [1] და rounds=1'
+        default: '[1,2,3,4,5]'
+permissions:
+  actions: write
+  contents: read
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      max-parallel: 1
+      fail-fast: false
+      matrix:
+        batch: ${{ fromJSON(inputs.batches) }}
+    steps:
+      - name: Run variants sequentially, rotating order
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          REF: ${{ github.ref_name }}
+          ROUNDS: ${{ inputs.rounds_per_batch }}
+          BATCH: ${{ matrix.batch }}
+        run: |
+          variants=(ci-v0.yml ci-v1.yml ci-v2.yml ci-v4.yml)
+          for r in $(seq 1 "$ROUNDS"); do
+            off=$(( (r + BATCH) % 4 ))
+            for k in 0 1 2 3; do
+              wf=${variants[$(( (k + off) % 4 ))]}
+              before=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+              gh workflow run "$wf" -R "$REPO" --ref "$REF"
+              id=""
+              for t in $(seq 1 40); do
+                sleep 5
+                id=$(gh run list -R "$REPO" -w "$wf" -e workflow_dispatch --created ">=$before" -L 1 --json databaseId -q '.[0].databaseId')
+                [ -n "$id" ] && break
+              done
+              if [ -z "$id" ]; then echo "::warning::run for $wf not found"; continue; fi
+              gh run watch "$id" -R "$REPO" -i 15 > /dev/null || true
+              echo "batch $BATCH round $r: $wf -> run $id ($(gh run view "$id" -R "$REPO" --json conclusion -q .conclusion))"
+            done
+          done
