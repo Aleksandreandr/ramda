@@ -23,6 +23,6 @@ jobs:
         run: npm install --no-audit --no-fund
       - name: Run test shard
         run: |
-          mapfile -t files < <(git ls-files "test/*.js" | sort | awk -v i=${{ matrix.shard }} -v n=4 '(NR-1)%n==i-1')
+          mapfile -t files < <(git ls-files ':(glob)test/*.js' | sort | awk -v i=${{ matrix.shard }} -v n=4 '(NR-1)%n==i-1')
           echo "shard ${{ matrix.shard }}/4: ${#files[@]} files"
           npx mocha "${files[@]}"
