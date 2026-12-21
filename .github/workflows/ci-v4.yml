@@ -1,0 +1,28 @@
+name: ci-v4-cache-parallel
+on: workflow_dispatch
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - id: deps
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.npm
+            node_modules
+          key: deps-${{ runner.os }}-${{ hashFiles('package.json', 'package-lock.json') }}
+      - if: steps.deps.outputs.cache-hit != 'true'
+        run: npm install --no-audit --no-fund
+      - name: Run test shard
+        run: |
+          mapfile -t files < <(git ls-files "test/*.js" | sort | awk -v i=${{ matrix.shard }} -v n=4 '(NR-1)%n==i-1')
+          echo "shard ${{ matrix.shard }}/4: ${#files[@]} files"
+          npx mocha "${files[@]}"
