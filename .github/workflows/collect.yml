@@ -1,0 +1,59 @@
+name: collect-results
+on: workflow_dispatch
+permissions:
+  actions: read
+  contents: read
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Collect run data
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          cat > collect.py <<'PY'
+          import csv, json, math, os, subprocess
+          from datetime import datetime
+          REPO = os.environ['REPO']
+          WFS = {'ci-v0.yml': 'V0', 'ci-v1.yml': 'V1', 'ci-v2.yml': 'V2', 'ci-v4.yml': 'V4'}
+          def api(path):
+              out = subprocess.check_output(['gh', 'api', '--paginate', '--slurp', path], text=True)
+              return json.loads(out)
+          def ts(s):
+              return datetime.fromisoformat(s.replace('Z', '+00:00')) if s else None
+          rows = []
+          for wf, var in WFS.items():
+              pages = api(f'repos/{REPO}/actions/workflows/{wf}/runs?per_page=100')
+              runs = [r for p in pages for r in p.get('workflow_runs', [])]
+              for r in runs:
+                  if r.get('status') != 'completed':
+                      continue
+                  jp = api(f"repos/{REPO}/actions/runs/{r['id']}/jobs?per_page=100")
+                  jobs = [j for p in jp for j in p.get('jobs', [])]
+                  jmins = []
+                  for j in jobs:
+                      a, b = ts(j.get('started_at')), ts(j.get('completed_at'))
+                      if a and b:
+                          jmins.append(max((b - a).total_seconds(), 0) / 60)
+                  c, s, u = ts(r['created_at']), ts(r.get('run_started_at')), ts(r['updated_at'])
+                  rows.append({
+                      'variant': var, 'run_id': r['id'], 'event': r['event'], 'conclusion': r['conclusion'],
+                      'created_at': r['created_at'],
+                      'duration_min': round((u - s).total_seconds() / 60, 3) if s else '',
+                      'queue_min': round((s - c).total_seconds() / 60, 3) if s else '',
+                      'jobs': len(jobs),
+                      'job_minutes': round(sum(jmins), 3),
+                      'billable_min': sum(math.ceil(m) for m in jmins),
+                  })
+          rows.sort(key=lambda x: x['created_at'])
+          with open('experiment_runs.csv', 'w', newline='', encoding='utf-8') as f:
+              w = csv.DictWriter(f, fieldnames=list(rows[0].keys()) if rows else ['variant'])
+              w.writeheader(); w.writerows(rows)
+          print(len(rows), 'runs written')
+          PY
+          python3 collect.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: experiment-results
+          path: experiment_runs.csv
