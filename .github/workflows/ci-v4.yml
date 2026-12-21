@@ -25,4 +25,5 @@ jobs:
         run: |
           mapfile -t files < <(git ls-files ':(glob)test/*.js' | sort | awk -v i=${{ matrix.shard }} -v n=4 '(NR-1)%n==i-1')
           echo "shard ${{ matrix.shard }}/4: ${#files[@]} files"
-          npx mocha "${files[@]}"
+          npx cross-env BABEL_ENV=cjs mocha --require @babel/register --reporter spec "${files[@]}"
+          if [ "${{ matrix.shard }}" = "1" ]; then npm run lint; fi
